@@ -38,6 +38,7 @@ import {
   submitGian,
 } from "@/lib/gianStore";
 import { useGianEntry, useGianSnapshots, useGianStore } from "@/lib/useGianStore";
+import { finishSpecialEdit } from "@/lib/specialEdit";
 import { useBudgetStore } from "@/lib/useBudgetStore";
 import { budgetForGian, createBudget, sectionTotal } from "@/lib/budgetStore";
 import { useCanIn, useCollabEnabled, useCommitteeOfGian } from "@/lib/useOrg";
@@ -147,6 +148,7 @@ export default function GianBuilder({ initialGian }: { initialGian: Gian }) {
     })();
 
   const [toast, setToast] = useState<string | null>(null);
+  const [specialBusy, setSpecialBusy] = useState(false);
 
   const collab = useCollabEnabled(gian.yearId ?? committeeInfo?.year.id);
   const edit = useEditMode(gianId, {
@@ -580,6 +582,31 @@ export default function GianBuilder({ initialGian }: { initialGian: Gian }) {
     );
   }
 
+  /** 配信済みの議案の特別修正を終える（配信データの中の議案を置き換える／取りやめて元に戻す） */
+  async function finishSpecial(action: "apply" | "cancel") {
+    const sp = getEntry(gianId)?.gian.specialEdit;
+    if (!sp) return;
+    const ok = window.confirm(
+      action === "apply"
+        ? "直した内容で、配信データの中の議案（と資料）を置き換えます。\n配信データを見ているメンバーには、直した内容が表示されます（新しいバージョンは作りません）。\n\n反映しますか？"
+        : "修正を取りやめます。議案（と資料）を、配信データの内容に戻します。\nここまでに直した内容は失われます。\n\nよろしいですか？"
+    );
+    if (!ok) return;
+    setSpecialBusy(true);
+    try {
+      // 編集を終えて、保存が DB に届いてから行う
+      if (!(await edit.finish())) return;
+      const res = await finishSpecialEdit(gianId, sp.distId, action);
+      if (!res.ok) {
+        window.alert(res.error);
+        return;
+      }
+      router.push(`/haishin/${sp.distId}/gian/${gianId}`);
+    } finally {
+      setSpecialBusy(false);
+    }
+  }
+
   function confirmDistribution() {
     if (
       !window.confirm(
@@ -644,7 +671,28 @@ export default function GianBuilder({ initialGian }: { initialGian: Gian }) {
                   {editStartLabel(edit)}
                 </button>
               )}
-              {can.submitGian ? (
+              {gian.specialEdit ? (
+                <>
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    onClick={() => void finishSpecial("apply")}
+                    disabled={specialBusy}
+                    title="直した内容で、配信データの中の議案を置き換えます"
+                  >
+                    配信データに反映
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.ghostBtn}
+                    onClick={() => void finishSpecial("cancel")}
+                    disabled={specialBusy}
+                    title="修正を取りやめて、議案を配信データの内容に戻します"
+                  >
+                    修正を取りやめる
+                  </button>
+                </>
+              ) : can.submitGian ? (
                 <button
                   type="button"
                   className={styles.primaryBtn}
@@ -686,10 +734,22 @@ export default function GianBuilder({ initialGian }: { initialGian: Gian }) {
               </button>
             ))}
           {gian.status === "locked" && (
-            <span className={styles.lockedTag}>編集ロック（配信確定済み）</span>
+            <span className={styles.lockedTag}>
+              {gian.specialEdit?.state === "requested"
+                ? "特別修正を申請中（承認待ち）"
+                : "編集ロック（配信確定済み）"}
+            </span>
           )}
         </div>
       </header>
+
+      {gian.specialEdit?.state === "editing" && (
+        <div className={styles.specialBanner}>
+          配信済みの議案を、特別に修正しています。直し終えたら「配信データに反映」を押すと、
+          配信データの中の議案が置き換わります（新しいバージョンは作りません）。
+          押すまで、配信データは元のままです。
+        </div>
+      )}
 
       {/* ── 3カラム ── */}
       <div className={`${styles.columns} ${kihon ? styles.columnsNoRight : ""}`}>

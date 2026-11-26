@@ -124,11 +124,26 @@ export interface CommitteeBudget {
   expense: BudgetLine[];
 }
 
+/**
+ * 配信済み（配信データに収録済み）の議案を、特別に修正している間の状態。
+ *  requested … 申請中（承認待ち。議案は配信確定のまま）
+ *  editing   … 承認済み。議案を編集して直している
+ * 直し終えたら、配信データの中の議案を、その場で置き換える（新しいバージョンは作らない）。
+ */
+export interface SpecialEdit {
+  /** 直す対象の配信データ */
+  distId: string;
+  state: "requested" | "editing";
+  reason?: string;
+}
+
 export interface Gian {
   id: string;
   committee: string;
   kind: GianKind;
   status: GianStatus;
+  /** 配信済みの議案を特別に修正している間だけ入る */
+  specialEdit?: SpecialEdit;
   /** 直近「会議へ上程」した日時（次第の議案候補一覧の絞り込みに使用） */
   submittedAt?: string | null;
   /**

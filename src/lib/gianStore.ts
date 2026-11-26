@@ -427,9 +427,20 @@ export function decideReplacement(
   const entry = cache[id];
   if (!entry) return;
   const now = new Date().toISOString();
-  const gian = approve
+  const special = entry.gian.specialEdit;
+  let gian = approve
     ? { ...entry.gian, status: "editing" as const, updatedAt: now }
     : entry.gian;
+  if (special) {
+    // 配信済み議案の特別修正：承認なら「修正中」へ、却下なら申請を取り下げる（配信確定のまま）
+    if (approve) {
+      gian = { ...gian, specialEdit: { ...special, state: "editing" } };
+    } else {
+      const { specialEdit: _drop, ...rest } = gian;
+      void _drop;
+      gian = rest;
+    }
+  }
   setEntry(id, {
     ...entry,
     gian,
@@ -448,7 +459,60 @@ export function decideReplacement(
       })
       .eq("id", requestId)
   );
-  if (approve) void persistGian(id);
+  if (approve || special) void persistGian(id);
+}
+
+/**
+ * 配信済み（配信確定）の議案の特別修正を申請する。承認（decideReplacement）されると、
+ * 議案が編集できるようになる。申請は差し替え申請と同じ通知に出る。
+ */
+export function requestSpecialEdit(id: string, distId: string, reason: string): void {
+  const entry = cache[id];
+  if (!entry || entry.gian.status !== "locked" || entry.gian.specialEdit) return;
+  const note = `【配信済みの特別修正】${reason.trim() || "（理由未記入）"}`;
+  const req: ReplacementRequest = {
+    id: newId("req"),
+    requestedAt: new Date().toISOString(),
+    note,
+    status: "pending",
+    decidedAt: null,
+  };
+  setEntry(id, {
+    ...entry,
+    gian: {
+      ...entry.gian,
+      specialEdit: { distId, state: "requested", reason: reason.trim() },
+    },
+    requests: [...entry.requests, req],
+  });
+  void persistGian(id);
+  fire(
+    db().from("replacement_requests").insert({
+      id: req.id,
+      gian_id: id,
+      requested_at: req.requestedAt,
+      note: req.note,
+      status: req.status,
+      decided_at: null,
+    })
+  );
+}
+
+/** 承認の権限がある人が、申請なしで、すぐに特別修正を始める */
+export function startSpecialEdit(id: string, distId: string): boolean {
+  const entry = cache[id];
+  if (!entry || entry.gian.status !== "locked" || entry.gian.specialEdit) return false;
+  setEntry(id, {
+    ...entry,
+    gian: {
+      ...entry.gian,
+      status: "editing",
+      specialEdit: { distId, state: "editing" },
+      updatedAt: new Date().toISOString(),
+    },
+  });
+  void persistGian(id);
+  return true;
 }
 
 export function lockGian(id: string): void {

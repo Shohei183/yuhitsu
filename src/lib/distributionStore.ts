@@ -200,6 +200,14 @@ export function loadDistribution(id: string): Promise<void> {
   return p;
 }
 
+/** 配信データの本体を、DB から取り直す（特別修正で、中の議案が置き換わったとき） */
+export async function refreshDistribution(id: string): Promise<void> {
+  const { [id]: _drop, ...rest } = full;
+  void _drop;
+  full = rest;
+  await loadDistribution(id);
+}
+
 export function listDistributions(): DistributionSummary[] {
   return Object.values(cache).sort((a, b) =>
     b.finalizedAt.localeCompare(a.finalizedAt)
