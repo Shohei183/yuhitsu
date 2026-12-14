@@ -188,8 +188,8 @@
   color: var(--role-member-fg);
 }
 .kindHoukoku {
-  background: var(--badge-submitted-bg);
-  color: var(--badge-submitted-fg);
+  background: #f6e4fa; /* 薄い紫 */
+  color: #84308f;
 }
 .kindKihon {
   background: var(--role-master-bg);

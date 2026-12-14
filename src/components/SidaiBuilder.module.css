@@ -826,8 +826,8 @@
   border-color: transparent;
 }
 .palKind.kindHoukoku {
-  background: var(--badge-submitted-bg);
-  color: var(--badge-submitted-fg);
+  background: #f6e4fa; /* 薄い紫 */
+  color: #84308f;
   border-color: transparent;
 }
 .palKind.kindKihon {
