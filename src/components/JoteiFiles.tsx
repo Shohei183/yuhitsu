@@ -114,29 +114,45 @@ export default function JoteiFiles() {
   const plannedEnd = yearDists
     .filter((d) => d.period === "planned")
     .reduce((mx, d) => (d.finalizedAt > mx ? d.finalizedAt : mx), "");
-  const liveStarted = yearDists.some((d) => d.period === "live");
+  /** 本年度の最初の配信の日時（まだ無ければ空） */
+  const firstLiveAt = yearDists
+    .filter((d) => d.period === "live")
+    .reduce((mn, d) => (!mn || d.finalizedAt < mn ? d.finalizedAt : mn), "");
+  const liveStarted = !!firstLiveAt;
 
   for (const e of Object.values(gianStore)) {
     const g = e.gian;
     // 上程前は出さない（配信済みの議案の特別修正中は、そのまま出す）
     if (g.yearId !== yearId || (g.status === "editing" && !g.specialEdit)) continue;
 
-    // 次第から直接リンクされて配信データに収録された議案
-    const inMeeting = meetings.find((m) => m.ids.has(g.id));
-    if (inMeeting) {
-      put(inMeeting.key, {
-        gian: g,
-        distId: inMeeting.latest.id,
-        folderDistId: inMeeting.latest.id,
-      });
+    // 次第から直接リンクされて配信データに収録された議案。
+    // 三役会と理事会の両方に配信した議案は、両方のフォルダに出す（開くのは、その会議に配信した版）
+    const included = meetings.filter((m) => m.ids.has(g.id));
+    if (included.length) {
+      for (const m of included) {
+        const v = m.versions.find((x) => x.gianIds.includes(g.id)) ?? m.latest;
+        put(m.key, { gian: g, distId: v.id, folderDistId: v.id });
+      }
       continue;
     }
     // もう一方の期間で配信した議案は、この期間には出さない
     if (otherIds.has(g.id)) continue;
-    // 予定者期間の最後の配信より後に上程した議案は、本年度のもの
-    const afterPlanned = (submittedAtOf(e) ?? "9999") > plannedEnd;
-    if (period === "live" && !afterPlanned) continue;
-    if (period === "planned" && afterPlanned && liveStarted) continue;
+    const submitted = submittedAtOf(e) ?? "9999";
+    const monthly = /\d+\s*月度/.test((g.submissionMeeting ?? "").normalize("NFKC"));
+    // 予定者期間の最後の配信の後に、口頭修正などで上程し直した議案
+    // （本年度の最初の配信より前で、会議名が「〜月度」でないもの）は、予定者期間のもの
+    const plannedLate =
+      !monthly && !!plannedEnd && liveStarted && submitted > plannedEnd && submitted < firstLiveAt;
+    const isLive = submitted > plannedEnd && !plannedLate;
+    if (period === "live" && !isLive) continue;
+    if (period === "planned") {
+      if (isLive && liveStarted) continue;
+      const last = meetings[meetings.length - 1];
+      if (plannedLate && last) {
+        put(last.key, { gian: g, distId: null, folderDistId: last.latest.id });
+        continue;
+      }
+    }
 
     // 収録されていない議案（議案内のリンク先など）も、上程した時期の会議フォルダへ。
     // 前回の配信以降に上程されたものだけが「上程中」に残る。
@@ -253,6 +269,7 @@ export default function JoteiFiles() {
           <br />
           上程 → 「上程中」フォルダに委員会ごとに並ぶ → 配信確定 →
           その会議のフォルダとして確定し、新しい「上程中」フォルダが始まります。
+          同じ議案を三役会と理事会の両方に配信した場合は、両方のフォルダに表示します。
         </p>
         <div className={styles.tabs}>
           {PERIODS.map((p) => (
