@@ -284,11 +284,19 @@ export default function JoteiFiles() {
         <details key={f.key} className={styles.folder}>
           <summary className={styles.folderHead}>
             <span className={styles.folderIcon}>📁</span>
+            {f.dist && (
+              <span
+                className={`${styles.board} ${
+                  f.dist.board === "三役会" ? styles.boardSanyaku : styles.boardRiji
+                }`}
+              >
+                {f.dist.board}
+              </span>
+            )}
             <span className={styles.folderTitle}>{f.title}</span>
             <span className={styles.folderMeta}>
-              {f.dist?.board}
               {f.dist &&
-                `　最新 v${f.dist.version}（${formatJaDateTime(f.dist.finalizedAt)}）`}
+                `最新 v${f.dist.version}（${formatJaDateTime(f.dist.finalizedAt)}）`}
             </span>
             <span className={styles.count}>{f.count}件</span>
           </summary>
