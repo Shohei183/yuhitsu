@@ -125,7 +125,7 @@ export async function POST(req: Request) {
         const newId = `f-${crypto.randomUUID()}`;
         const newKey = buildKey(destScope, destOwnerId, newId, src.name);
         await copyObject(src.r2_key, newKey);
-        const row: FileRow = {
+        made.push({
           id: newId,
           scope: destScope,
           owner_id: destOwnerId,
@@ -135,30 +135,32 @@ export async function POST(req: Request) {
           size: src.size,
           mime: src.mime,
           r2_key: newKey,
-        };
-        const { error } = await admin.from("file_objects").insert(row);
-        if (error) {
-          await deleteObject(newKey).catch(() => {});
-          throw new Error("資料の登録に失敗しました");
-        }
-        made.push(row);
+        });
+      }
+      // 登録はまとめて1回（サーバーからの呼び出し回数の上限があるため）
+      if (made.length) {
+        const { error } = await admin.from("file_objects").insert(made);
+        if (error) throw new Error("資料の登録に失敗しました");
       }
     } catch (e) {
-      await removeAll(made);
+      for (const r of made) await deleteObject(r.r2_key).catch(() => {});
       throw e;
     }
     return made;
   };
 
   const removeAll = async (rows: FileRow[]) => {
+    if (!rows.length) return;
     for (const r of rows) {
-      try {
-        await deleteObject(r.r2_key);
-      } catch {
-        /* R2 側が既に無い場合は無視 */
-      }
-      await admin.from("file_objects").delete().eq("id", r.id);
+      await deleteObject(r.r2_key).catch(() => {}); // R2 側が既に無い場合は無視
     }
+    await admin
+      .from("file_objects")
+      .delete()
+      .in(
+        "id",
+        rows.map((r) => r.id)
+      );
   };
 
   const now = new Date().toISOString();

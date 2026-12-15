@@ -374,13 +374,19 @@ export default function SidaiBuilder({ sidaiId }: { sidaiId: string }) {
     for (const gid of linkedGianIds) {
       gianFiles[gid] = await listAllGianFiles(gid);
     }
-    const pkg = await finalizeDistribution({
-      sidaiId,
-      name: fName,
-      board: fBoard,
-      occurrence: fOcc,
-      gianFiles,
-    });
+    let pkg;
+    try {
+      pkg = await finalizeDistribution({
+        sidaiId,
+        name: fName,
+        board: fBoard,
+        occurrence: fOcc,
+        gianFiles,
+      });
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : "配信確定できませんでした");
+      return;
+    }
     setShowFinalize(false);
     if (pkg) {
       flash("配信確定しました（配信フォルダへコピー／収録議案をロック）");

@@ -63,7 +63,12 @@ export async function POST(req: Request) {
       newId,
       src.name as string
     );
-    await copyObject(src.r2_key as string, newKey);
+    try {
+      await copyObject(src.r2_key as string, newKey);
+    } catch (e) {
+      console.error("[files/copy] R2 複製失敗:", e);
+      return NextResponse.json({ error: `「${src.name}」を複製できませんでした` }, { status: 500 });
+    }
     const row = {
       id: newId,
       scope: destScope,
@@ -80,7 +85,11 @@ export async function POST(req: Request) {
       mime: src.mime,
       r2_key: newKey,
     };
-    await admin.from("file_objects").insert(row);
+    const { error: insertError } = await admin.from("file_objects").insert(row);
+    if (insertError) {
+      console.error("[files/copy] 登録失敗:", insertError.message);
+      return NextResponse.json({ error: `「${src.name}」を登録できませんでした` }, { status: 500 });
+    }
     made.push({
       id: newId,
       sourceId: src.id,

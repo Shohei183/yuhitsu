@@ -205,6 +205,43 @@ export function downloadFileByIdAsync(id: string, name: string): void {
   });
 }
 
+/** /api/files/copy が返す、複製したファイル */
+export interface CopiedFile {
+  id: string;
+  sourceId: string;
+  name: string;
+  size: number;
+  mime: string;
+  category: "review" | "reference" | null;
+  gianId: string | null;
+}
+
+/**
+ * 1回のサーバー処理で複製するファイル数。
+ * サーバー（Cloudflare Workers）は、1回の処理で外部へ呼び出せる回数に上限があり、
+ * 1ファイルにつき2回使うので、まとめて大量に複製すると途中で失敗する。
+ */
+const COPY_BATCH = 10;
+
+/** ファイルを R2 内で複製する（小分けにして順番に）。失敗したら例外（途中までの分は made に入る） */
+export async function copyInBatches(
+  sourceIds: string[],
+  dest: { destScope: "gian" | "budget" | "dist"; destOwnerId: string; destGianId?: string },
+  made: CopiedFile[] = []
+): Promise<CopiedFile[]> {
+  for (let i = 0; i < sourceIds.length; i += COPY_BATCH) {
+    const res = await callApi<{ files: CopiedFile[] }>("/api/files/copy", {
+      sourceIds: sourceIds.slice(i, i + COPY_BATCH),
+      ...dest,
+    });
+    if (!res.ok || !res.data) {
+      throw new Error(res.error || "ファイルの複製に失敗しました");
+    }
+    made.push(...res.data.files);
+  }
+  return made;
+}
+
 /**
  * ファイルを R2 内で複製して新しい持ち主（議案・予算書）へ付ける。
  * 返り値は 元ファイル id → 新ファイル id の対応。
@@ -215,20 +252,13 @@ export async function copyFileObjs(
   destOwnerId: string
 ): Promise<Record<string, string>> {
   if (sourceIds.length === 0) return {};
-  const res = await callApi<{ files: Array<{ id: string; sourceId: string }> }>(
-    "/api/files/copy",
-    {
-      sourceIds,
-      destScope,
-      destOwnerId,
-      destGianId: destScope === "gian" ? destOwnerId : undefined,
-    }
-  );
-  if (!res.ok || !res.data) {
-    throw new Error(res.error || "ファイルの複製に失敗しました");
-  }
+  const files = await copyInBatches(sourceIds, {
+    destScope,
+    destOwnerId,
+    destGianId: destScope === "gian" ? destOwnerId : undefined,
+  });
   const map: Record<string, string> = {};
-  for (const f of res.data.files) map[f.sourceId] = f.id;
+  for (const f of files) map[f.sourceId] = f.id;
   notifyFiles();
   return map;
 }

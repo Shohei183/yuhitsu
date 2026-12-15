@@ -14,7 +14,8 @@ import { GianFileMeta } from "./gianFilesDb";
 import { CommitteeReport, getStore as getReportStore } from "./committeeReportStore";
 import { Sidai, getSidai, saveSidai } from "./sidaiStore";
 import { Period } from "./yearStore";
-import { markHydrateFailure, db, callApi } from "./backend/client";
+import { markHydrateFailure, db } from "./backend/client";
+import { CopiedFile, copyInBatches, deleteFileObj } from "./backend/files";
 
 export type Board = "理事会" | "三役会";
 export const BOARDS: Board[] = ["理事会", "三役会"];
@@ -311,39 +312,30 @@ export async function finalizeDistribution(opts: {
   for (const gid of Object.keys(opts.gianFiles)) {
     gianFiles[gid] = { review: [], reference: [] };
   }
-  if (sourceIds.length) {
-    const res = await callApi<{
-      files: Array<{
-        id: string;
-        name: string;
-        size: number;
-        mime: string;
-        category: "review" | "reference";
-        gianId: string;
-      }>;
-    }>("/api/files/copy", {
-      sourceIds,
-      destScope: "dist",
-      destOwnerId: distId,
-    });
-    if (res.ok && res.data) {
-      for (const f of res.data.files) {
-        const cat: "review" | "reference" =
-          f.category === "reference" ? "reference" : "review";
-        const meta: GianFileMeta = {
-          id: f.id,
-          gianId: f.gianId,
-          category: cat,
-          name: f.name,
-          size: f.size,
-          type: f.mime,
-          addedAt: new Date().toISOString(),
-        };
-        (gianFiles[f.gianId] ??= { review: [], reference: [] })[cat].push(meta);
-      }
-    } else {
-      console.error("[distributionStore] 資料の凍結コピー失敗:", res.error);
+  // 複製できなかったら、配信確定しない（資料が「なし」のまま確定してしまわないように）
+  const made: CopiedFile[] = [];
+  try {
+    await copyInBatches(sourceIds, { destScope: "dist", destOwnerId: distId }, made);
+    if (made.length !== sourceIds.length) {
+      throw new Error("一部の資料が見つかりませんでした");
     }
+  } catch (e) {
+    for (const f of made) await deleteFileObj(f.id); // 途中まで複製した分を消す
+    const why = e instanceof Error ? e.message : "不明なエラー";
+    throw new Error(`資料の複製に失敗したため、配信確定を中止しました（${why}）`);
+  }
+  for (const f of made) {
+    const gid = f.gianId ?? "";
+    const cat: "review" | "reference" = f.category === "reference" ? "reference" : "review";
+    (gianFiles[gid] ??= { review: [], reference: [] })[cat].push({
+      id: f.id,
+      gianId: gid,
+      category: cat,
+      name: f.name,
+      size: f.size,
+      type: f.mime,
+      addedAt: new Date().toISOString(),
+    });
   }
 
   const pkg: DistributionPackage = {
