@@ -24,8 +24,6 @@ interface FolderGian {
 interface Folder {
   key: string;
   title: string;
-  /** 最初から開いておく */
-  open?: boolean;
   /** 配信確定済みの会議なら、その最新版 */
   dist: {
     id: string;
@@ -49,26 +47,14 @@ function submittedAtOf(e: GianEntry): string | null {
   return e.gian.submittedAt ?? null;
 }
 
-/** 会議名の表記ゆれ（全角数字・空白・「定例」の有無）をそろえたキー */
-function meetingNameKey(name: string): string {
-  return name.normalize("NFKC").replace(/\s+/g, "").replace(/定例/g, "");
-}
-
-/** 会議の並び順：回・月の小さい順。同じ月は、三役会 → 理事会 */
-function meetingOrder(name: string): number {
-  const n = name.normalize("NFKC");
-  const no = Number(n.match(/(\d+)\s*月/)?.[1] ?? n.match(/第\s*(\d+)\s*回/)?.[1] ?? 99);
-  return no * 10 + (n.includes("三役") ? 0 : n.includes("理事") ? 1 : 2);
-}
-
 /**
  * 上程ファイル：会議（配信）ごとのフォルダに、各委員会から上程された議案を委員会別に集約する。
  *  - 前回の配信以降に上程された議案 → 「上程中」フォルダ（次の配信待ち）
  *  - 配信確定すると、その会議のフォルダとして確定し、新しい「上程中」フォルダが始まる
- * 予定者期間のフォルダは、上程日時と配信確定日時から自動で決まる（手作業の振り分けは不要）。
+ * フォルダは上程日時と配信確定日時から自動で決まる（手作業の振り分けは不要）。
  *
- * 本年度は、配信確定の前から、議案の「上程先の会議名」ごとのフォルダに分ける。
- * 予定者期間の議案（会議名に「予定者」が付くもの・予定者期間に配信されたもの）は入れない。
+ * 予定者期間と本年度は同じ作り。本年度には、予定者期間の議案
+ * （予定者期間に配信した議案と、予定者期間の最後の配信までに上程した議案）を入れない。
  */
 export default function JoteiFiles() {
   const year = useActiveYear();
@@ -112,39 +98,24 @@ export default function JoteiFiles() {
   });
   meetings.sort((a, b) => a.endAt.localeCompare(b.endAt)); // 古い順
 
-  // ── 予定者期間の議案か、本年度の議案か ──
-  const idsOf = (p: Period) =>
-    new Set(
-      Object.values(distStore)
-        .filter((d) => d.yearId === yearId && d.period === p)
-        .flatMap((d) => d.gianIds)
-    );
-  const plannedIds = idsOf("planned");
-  const liveIds = idsOf("live");
-  const plannedEnd = Object.values(distStore)
-    .filter((d) => d.yearId === yearId && d.period === "planned")
-    .reduce((mx, d) => (d.finalizedAt > mx ? d.finalizedAt : mx), "");
-  const isPlanned = (e: GianEntry): boolean => {
-    const g = e.gian;
-    if (liveIds.has(g.id)) return false;
-    const name = (g.submissionMeeting ?? "").normalize("NFKC");
-    if (name.includes("予定者")) return true;
-    if (/\d+\s*月度/.test(name)) return false;
-    if (plannedIds.has(g.id)) return true;
-    if (name.trim()) return false;
-    const at = submittedAtOf(e);
-    return !!at && at <= plannedEnd;
-  };
-
   // 議案を各フォルダへ振り分け
   const buckets = new Map<string, FolderGian[]>(); // meeting.key or "__current"
   const put = (key: string, fg: FolderGian) => {
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key)!.push(fg);
   };
-  /** 本年度：まだ配信データのない会議の、フォルダ名（key → 表示名） */
-  const liveNames = new Map<string, string>();
   const lastEnd = meetings.length ? meetings[meetings.length - 1].endAt : "";
+
+  // 予定者期間と本年度の区切り
+  const yearDists = Object.values(distStore).filter((d) => d.yearId === yearId);
+  const otherIds = new Set(
+    yearDists.filter((d) => d.period !== period).flatMap((d) => d.gianIds)
+  );
+  const plannedEnd = yearDists
+    .filter((d) => d.period === "planned")
+    .reduce((mx, d) => (d.finalizedAt > mx ? d.finalizedAt : mx), "");
+  const liveStarted = yearDists.some((d) => d.period === "live");
+
   for (const e of Object.values(gianStore)) {
     const g = e.gian;
     // 上程前は出さない（配信済みの議案の特別修正中は、そのまま出す）
@@ -160,29 +131,13 @@ export default function JoteiFiles() {
       });
       continue;
     }
+    // もう一方の期間で配信した議案は、この期間には出さない
+    if (otherIds.has(g.id)) continue;
+    // 予定者期間の最後の配信より後に上程した議案は、本年度のもの
+    const afterPlanned = (submittedAtOf(e) ?? "9999") > plannedEnd;
+    if (period === "live" && !afterPlanned) continue;
+    if (period === "planned" && afterPlanned && liveStarted) continue;
 
-    if (period === "live") {
-      if (isPlanned(e)) continue; // 予定者期間の議案は、本年度に入れない
-      const name = (g.submissionMeeting ?? "").trim();
-      const key = meetingNameKey(name);
-      // 同じ会議の配信データがあれば、そのフォルダへ
-      const m = meetings.find((x) =>
-        [x.occurrence, `${x.occurrence}${x.board}`].some(
-          (n) => !!key && meetingNameKey(n) === key
-        )
-      );
-      if (m) {
-        put(m.key, { gian: g, distId: null, folderDistId: m.latest.id });
-      } else {
-        const folderKey = `name:${key}`;
-        if (!liveNames.has(folderKey)) liveNames.set(folderKey, name || "会議名が未入力");
-        put(folderKey, { gian: g, distId: null, folderDistId: null });
-      }
-      continue;
-    }
-
-    // 予定者期間。本年度の議案は入れない
-    if (!isPlanned(e)) continue;
     // 収録されていない議案（議案内のリンク先など）も、上程した時期の会議フォルダへ。
     // 前回の配信以降に上程されたものだけが「上程中」に残る。
     const at = submittedAtOf(e);
@@ -228,36 +183,15 @@ export default function JoteiFiles() {
     return { key, title, dist, byCommittee, count: items.length };
   };
 
-  const distFolder = (m: (typeof meetings)[number]) =>
+  const current = toFolder("__current", "上程中（次の配信待ち）", null);
+  const past = [...meetings].reverse().map((m) =>
     toFolder(m.key, m.occurrence, {
       id: m.latest.id,
       version: m.latest.version,
       finalizedAt: m.latest.finalizedAt,
       board: m.board,
-    });
-
-  // 予定者期間：「上程中」＋確定した会議（新しい順）。本年度：会議の順
-  const folders: Folder[] =
-    period === "live"
-      ? [
-          ...meetings.map((m) => ({
-            order: meetingOrder(`${m.occurrence}${m.board}`),
-            folder: distFolder(m),
-          })),
-          ...[...liveNames].map(([key, name]) => ({
-            order: meetingOrder(name),
-            folder: { ...toFolder(key, name, null), open: true },
-          })),
-        ]
-          .sort(
-            (a, b) =>
-              a.order - b.order || a.folder.title.localeCompare(b.folder.title, "ja")
-          )
-          .map((x) => x.folder)
-      : [
-          { ...toFolder("__current", "上程中（次の配信待ち）", null), open: true },
-          ...[...meetings].reverse().map(distFolder),
-        ];
+    })
+  );
 
   const renderCommittees = (f: Folder) =>
     f.byCommittee.length === 0 ? (
@@ -315,19 +249,10 @@ export default function JoteiFiles() {
         <h1 className={styles.title}>上程ファイル</h1>
         <p className={styles.note}>
           各委員会から上程された議案が、会議ごとのフォルダに委員会別でまとまります。
+          配信すると、次第から直接リンクされた議案だけでなく、その時点で上程されていたすべての議案（議案内リンクの参照先を含む）が会議フォルダへ移ります。
           <br />
-          {period === "live" ? (
-            <>
-              本年度は、上程した時点で、議案の「上程先の会議名」ごとのフォルダに入ります。
-              予定者期間の議案は表示しません。
-            </>
-          ) : (
-            <>
-              上程 → 「上程中」フォルダに委員会ごとに並ぶ → 配信確定 →
-              その会議のフォルダとして確定し、新しい「上程中」フォルダが始まります。
-              配信すると、次第から直接リンクされた議案だけでなく、その時点で上程されていたすべての議案（議案内リンクの参照先を含む）が会議フォルダへ移ります。
-            </>
-          )}
+          上程 → 「上程中」フォルダに委員会ごとに並ぶ → 配信確定 →
+          その会議のフォルダとして確定し、新しい「上程中」フォルダが始まります。
         </p>
         <div className={styles.tabs}>
           {PERIODS.map((p) => (
@@ -346,17 +271,24 @@ export default function JoteiFiles() {
         </Link>
       </div>
 
-      {folders.length === 0 && (
-        <p className={styles.empty}>本年度の上程議案は、まだありません。</p>
-      )}
-      {folders.map((f) => (
-        <details key={f.key} className={styles.folder} open={f.open}>
+      <details className={styles.folder} open>
+        <summary className={styles.folderHead}>
+          <span className={styles.folderIcon}>📂</span>
+          <span className={styles.folderTitle}>{current.title}</span>
+          <span className={styles.count}>{current.count}件</span>
+        </summary>
+        <div className={styles.folderBody}>{renderCommittees(current)}</div>
+      </details>
+
+      {past.map((f) => (
+        <details key={f.key} className={styles.folder}>
           <summary className={styles.folderHead}>
-            <span className={styles.folderIcon}>{f.open ? "📂" : "📁"}</span>
+            <span className={styles.folderIcon}>📁</span>
             <span className={styles.folderTitle}>{f.title}</span>
             <span className={styles.folderMeta}>
+              {f.dist?.board}
               {f.dist &&
-                `${f.dist.board}　最新 v${f.dist.version}（${formatJaDateTime(f.dist.finalizedAt)}）`}
+                `　最新 v${f.dist.version}（${formatJaDateTime(f.dist.finalizedAt)}）`}
             </span>
             <span className={styles.count}>{f.count}件</span>
           </summary>
