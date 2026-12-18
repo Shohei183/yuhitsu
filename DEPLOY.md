@@ -76,13 +76,14 @@ git push
 3. メンバー管理 → 選択中年度のロールを割当
 4. 必要なら テンプレート編集（/templates）で議案・次第の項目を調整
 
-## 定期アクセスと月1回のバックアップ（`worker/backup.mjs`）
+## 定期アクセスと週1回のバックアップ（`worker/backup.mjs`）
 
 毎日 日本時間 3:00 に自動で実行される（`wrangler.jsonc` の `triggers`）。
 
 - Supabase に1回アクセスする（無料プランの一時停止を避ける。停止しないことの保証はない）
-- その月の控えがまだ無ければ、全テーブルとアカウント一覧を
-  R2 `yuhitsu-files` の `backups/年-月/` に保存する。`manifest.json` があれば揃っている
+- その週（月曜始まり）の控えがまだ無ければ、全テーブルとアカウント一覧を
+  R2 `yuhitsu-files` の `backups/年-月-日/` に保存する。`manifest.json` があれば揃っている
+- 残すのは新しい4回分。古いものは、保存に成功したあとで自動で削除する
 - 控えに含まれないもの：資料ファイル（R2 の実体）、パスワード。テーブルの定義は `supabase/*.sql`
 - 確認：Cloudflare ダッシュボード → R2 → `yuhitsu-files` → `backups/`
   （実行の成否は Worker の Settings → Trigger Events）
