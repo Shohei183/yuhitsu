@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "yuhitsu",
-  "main": ".open-next/worker.js",
+  "main": "worker/entry.mjs",
   "compatibility_date": "2025-08-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
@@ -11,6 +11,13 @@
   "observability": {
     "enabled": true
   },
+
+  // 毎日 18:00 UTC（日本時間 3:00）に worker/backup.mjs を実行する
+  //（Supabase への定期アクセスと、月1回のデータベースの控え）
+  "triggers": {
+    "crons": ["0 18 * * *"]
+  },
+  "r2_buckets": [{ "binding": "BACKUP_BUCKET", "bucket_name": "yuhitsu-files" }],
 
   // ダッシュボードで登録したシークレット（config に書かないもの）を
   // `wrangler deploy` 時に削除しない。これが false（既定）だと毎デプロイで

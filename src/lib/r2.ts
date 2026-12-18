@@ -50,7 +50,15 @@ export function r2Configured(): boolean {
   return Boolean(accountId() && accessKeyId() && secretAccessKey());
 }
 
+/** アプリが扱ってよいのは資料ファイルだけ。backups/（データベースの控え）などには触れさせない */
+function assertFileKey(key: string): void {
+  if (!/^(shared|gian|fixed|dist|budget)\//.test(key) || key.split("/").includes("..")) {
+    throw new Error("扱えないファイルの場所です");
+  }
+}
+
 function objectUrl(key: string): string {
+  assertFileKey(key);
   return `${endpoint()}/${bucket()}/${encodeURIComponent(key).replace(/%2F/g, "/")}`;
 }
 
@@ -92,6 +100,7 @@ export async function deleteObject(key: string): Promise<void> {
 
 /** R2 内でオブジェクトを複製（配信確定時の凍結コピー用） */
 export async function copyObject(srcKey: string, destKey: string): Promise<void> {
+  assertFileKey(srcKey);
   const res = await aws().fetch(objectUrl(destKey), {
     method: "PUT",
     headers: { "x-amz-copy-source": `/${bucket()}/${srcKey}` },
